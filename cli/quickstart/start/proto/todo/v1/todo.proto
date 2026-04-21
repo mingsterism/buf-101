@@ -1,0 +1,281 @@
+syntax = "proto3";
+
+// package todo.v1 — versioned package name (protobuf best practice)
+package todo.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+
+// ── Enums ────────────────────────────────────────────────────────────────────
+
+// Priority levels for a todo.
+// Unspecified = 0 is required by proto3 enum convention.
+enum Priority {
+  PRIORITY_UNSPECIFIED = 0;
+  PRIORITY_LOW = 1;
+  PRIORITY_MEDIUM = 2;
+  PRIORITY_HIGH = 3;
+  PRIORITY_CRITICAL = 4;
+}
+
+// Status models the todo lifecycle as a state machine.
+enum Status {
+  STATUS_UNSPECIFIED = 0;
+  STATUS_PENDING = 1;
+  STATUS_IN_PROGRESS = 2;
+  STATUS_BLOCKED = 3;
+  STATUS_DONE = 4;
+  STATUS_CANCELLED = 5;
+}
+
+// ── Nested messages ───────────────────────────────────────────────────────────
+
+// Label is a colored tag that can be applied to a todo.
+message Label {
+  // name is required — an empty label name is not meaningful.
+  string name = 1 [(buf.validate.field).string.min_len = 1];
+  // color is optional — defaults to a neutral grey if omitted.
+  optional string color = 2 [(buf.validate.field).string.pattern = "^#[0-9a-fA-F]{6}$"];
+}
+
+// Attachment represents a file linked to a todo.
+message Attachment {
+  string name = 1 [(buf.validate.field).string.min_len = 1];
+  string url = 2 [(buf.validate.field).string.uri = true];
+  optional string mime_type = 3;
+  optional int64 size_bytes = 4 [(buf.validate.field).int64.gte = 0];
+}
+
+// Comment captures discussion on a todo.
+message Comment {
+  string id = 1;
+  // author must be non-empty.
+  string author = 2 [(buf.validate.field).string.min_len = 1];
+  // body must be non-empty.
+  string body = 3 [(buf.validate.field).string.min_len = 1];
+  google.protobuf.Timestamp created_at = 4;
+  // rating is optional (0 = no rating). When set it must be 1–5.
+  optional int32 rating = 5 [(buf.validate.field).int32 = {gte: 1, lte: 5}];
+}
+
+// ── oneof: mutually exclusive scheduling variants ─────────────────────────────
+
+// Recurrence defines how a todo repeats.
+// oneof ensures exactly one schedule variant is set at a time.
+message Recurrence {
+  oneof schedule {
+    DailySchedule daily = 1;
+    WeeklySchedule weekly = 2;
+    CustomCronSchedule cron = 3;
+  }
+}
+
+message DailySchedule {
+  int32 every_n_days = 1 [(buf.validate.field).int32.gte = 1];
+}
+
+message WeeklySchedule {
+  // 0 = Sunday … 6 = Saturday
+  repeated int32 days_of_week = 1 [(buf.validate.field).repeated.min_items = 1];
+}
+
+message CustomCronSchedule {
+  string expression = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+// ── Core domain message ───────────────────────────────────────────────────────
+
+// Todo is the central message demonstrating the full breadth of protobuf features:
+//   scalars, enums, nested messages, repeated fields, map<k,v>, oneof,
+//   optional fields (proto3 field presence), protovalidate annotations,
+//   and well-known types (Timestamp).
+message Todo {
+  // ── required scalars (non-optional → always a value, never undefined in TS)
+  string id = 1;
+  string title = 2;
+  bool done = 4;
+
+  // ── optional scalars (optional → value | undefined in TS, field presence tracked)
+  //    The distinction matters: empty-string description ≠ description-not-set.
+  optional string description = 3;
+  optional string assignee = 15;
+
+  // ── enum fields (zero value = unspecified, always present)
+  Status status = 5;
+  Priority priority = 6;
+
+  // ── repeated nested messages
+  repeated Label labels = 7;
+  repeated Comment comments = 8;
+  repeated Attachment attachments = 9;
+
+  // ── map<string, string>: arbitrary key-value metadata
+  map<string, string> metadata = 10;
+
+  // ── well-known Timestamp fields (message types → always optional in TS)
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  google.protobuf.Timestamp due_at = 13;
+
+  // ── optional scalars with semantic meaning when absent
+  optional int32 rating = 14 [(buf.validate.field).int32 = {gte: 1, lte: 5}];
+
+  // ── optional nested message (omitted when not recurring)
+  Recurrence recurrence = 16;
+
+  // ── oneof: mutually exclusive progress detail variants
+  oneof progress_detail {
+    int32 percent_complete = 17;
+    string completion_note = 18;
+  }
+}
+
+// ── Request / Response messages ───────────────────────────────────────────────
+
+message PageToken {
+  int32 offset = 1 [(buf.validate.field).int32.gte = 0];
+  int32 limit = 2 [(buf.validate.field).int32 = {gte: 0, lte: 1000}];
+}
+
+message TodoFilter {
+  repeated Status statuses = 1;
+  repeated Priority priorities = 2;
+  optional string assignee = 3;
+  repeated string label_names = 4;
+}
+
+message ListTodosRequest {
+  TodoFilter filter = 1;
+  PageToken page = 2;
+}
+
+message ListTodosResponse {
+  repeated Todo todos = 1;
+  int32 total = 2;
+}
+
+message GetTodoRequest {
+  // id is required — validated non-empty both client-side (TS type) and server-side.
+  string id = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message GetTodoResponse {
+  Todo todo = 1;
+}
+
+message CreateTodoRequest {
+  // title is the one truly required field — the server rejects empty strings.
+  string title = 1 [(buf.validate.field).string.min_len = 1];
+  optional string description = 2;
+  Priority priority = 3;
+  repeated Label labels = 4;
+  optional string assignee = 5;
+  google.protobuf.Timestamp due_at = 6;
+  map<string, string> metadata = 7;
+}
+
+message CreateTodoResponse {
+  Todo todo = 1;
+}
+
+message UpdateTodoRequest {
+  string id = 1 [(buf.validate.field).string.min_len = 1];
+  optional string title = 2 [(buf.validate.field).string.min_len = 1];
+  optional string description = 3;
+  Priority priority = 4;
+  Status status = 5;
+  repeated Label labels = 6;
+  optional string assignee = 7;
+  google.protobuf.Timestamp due_at = 8;
+  optional int32 rating = 9 [(buf.validate.field).int32 = {gte: 1, lte: 5}];
+  map<string, string> metadata = 10;
+}
+
+message UpdateTodoResponse {
+  Todo todo = 1;
+}
+
+message ToggleTodoRequest {
+  string id = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message ToggleTodoResponse {
+  Todo todo = 1;
+}
+
+message DeleteTodoRequest {
+  string id = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message DeleteTodoResponse {}
+
+message AddCommentRequest {
+  string todo_id = 1 [(buf.validate.field).string.min_len = 1];
+  string author = 2 [(buf.validate.field).string.min_len = 1];
+  string body = 3 [(buf.validate.field).string.min_len = 1];
+  optional int32 rating = 4 [(buf.validate.field).int32 = {gte: 1, lte: 5}];
+}
+
+message AddCommentResponse {
+  Comment comment = 1;
+}
+
+message ListCommentsRequest {
+  string todo_id = 1 [(buf.validate.field).string.min_len = 1];
+}
+
+message ListCommentsResponse {
+  repeated Comment comments = 1;
+}
+
+message SetRatingRequest {
+  string todo_id = 1 [(buf.validate.field).string.min_len = 1];
+  int32 rating = 2 [(buf.validate.field).int32 = {gte: 1, lte: 5}];
+}
+
+message SetRatingResponse {
+  Todo todo = 1;
+}
+
+message AddLabelRequest {
+  string todo_id = 1 [(buf.validate.field).string.min_len = 1];
+  Label label = 2 [(buf.validate.field).required = true];
+}
+
+message AddLabelResponse {
+  Todo todo = 1;
+}
+
+// SetProgressRequest demonstrates oneof inside a request message.
+message SetProgressRequest {
+  string todo_id = 1 [(buf.validate.field).string.min_len = 1];
+  oneof progress {
+    int32 percent_complete = 2;
+    string completion_note = 3;
+  }
+}
+
+message SetProgressResponse {
+  Todo todo = 1;
+}
+
+// ── Service ───────────────────────────────────────────────────────────────────
+
+service TodoService {
+  // Core CRUD
+  rpc ListTodos(ListTodosRequest) returns (ListTodosResponse);
+  rpc GetTodo(GetTodoRequest) returns (GetTodoResponse);
+  rpc CreateTodo(CreateTodoRequest) returns (CreateTodoResponse);
+  rpc UpdateTodo(UpdateTodoRequest) returns (UpdateTodoResponse);
+  rpc ToggleTodo(ToggleTodoRequest) returns (ToggleTodoResponse);
+  rpc DeleteTodo(DeleteTodoRequest) returns (DeleteTodoResponse);
+
+  // Comment sub-resource
+  rpc AddComment(AddCommentRequest) returns (AddCommentResponse);
+  rpc ListComments(ListCommentsRequest) returns (ListCommentsResponse);
+
+  // Rich metadata operations
+  rpc SetRating(SetRatingRequest) returns (SetRatingResponse);
+  rpc AddLabel(AddLabelRequest) returns (AddLabelResponse);
+  rpc SetProgress(SetProgressRequest) returns (SetProgressResponse);
+}

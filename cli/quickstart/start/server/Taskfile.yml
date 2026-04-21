@@ -1,0 +1,38 @@
+version: '3'
+
+tasks:
+  default:
+    desc: List all tasks
+    cmd: task --list
+
+  build:
+    desc: Build the server binary
+    cmd: go build ./...
+
+  run:
+    desc: Run the server
+    cmd: go run .
+
+  test:
+    desc: Run tests
+    cmd: go test ./...
+
+  vet:
+    desc: Run go vet
+    cmd: go vet ./...
+
+  proto:generate:
+    desc: Generate Go code from proto files
+    cmd: buf generate
+
+  proto:lint:
+    desc: Lint proto files
+    cmd: buf lint ..
+
+  proto:breaking:
+    desc: Check for breaking changes against main branch
+    cmd: buf breaking .. --against "../../../../.git#branch=main,subdir=proto"
+
+  proto:format:
+    desc: Format proto files
+    cmd: buf format ../proto --write
